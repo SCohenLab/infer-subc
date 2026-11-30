@@ -26,7 +26,6 @@ from skimage.transform import resize
 
 from infer_subc.organelles.membrane import membrane_composite
 
-
 REQUIRED_CONFIG_KEYS: tuple[str, ...] = (
     "IM_TYPE",
     "SEGMENT_CELLS",
@@ -40,6 +39,27 @@ REQUIRED_CONFIG_KEYS: tuple[str, ...] = (
     "NUC_DIAMETER",
     "FLOW_THRESHOLD",
     "CELLPROB_THRESHOLD",
+    "MIN_SIZE_CELL",
+    "MIN_SIZE_NUC",
+    "BATCH_SIZE",
+    "USE_GPU",
+)
+
+REQUIRED_CONFIG_KEYS_UPDATE: tuple[str, ...] = (
+    "IM_TYPE",
+    "SEGMENT_CELLS",
+    "SEGMENT_NUCLEI",
+    "CELL_SOURCE",
+    "PM_CH",
+    "NUC_CH",
+    "USE_NUCLEI_FOR_CELLS",
+    "XY_DOWNSAMPLE",
+    "CELL_DIAMETER",
+    "NUC_DIAMETER",
+    "CELL_FLOW_THRESHOLD",
+    "NUC_FLOW_THRESHOLD",
+    "CELL_PROB_THRESHOLD",
+    "NUC_PROB_THRESHOLD",
     "MIN_SIZE_CELL",
     "MIN_SIZE_NUC",
     "BATCH_SIZE",
@@ -517,6 +537,190 @@ def run_cellpose_single_image(
         "effective_use_nuclei_for_cells": bool(use_nuc),
     }
 
+def run_cellpose_single_image_UPDATE(
+    *,
+    img_data: np.ndarray,
+    scale_zyx: Sequence[float],
+    use_composite: bool | False,
+    composite_zyx: np.ndarray | None,
+    pm_channel: int,
+    xy_downsample: int,
+    cell_diameter: float,
+    cell_flow_threshold: float,
+    cell_prob_threshold: float,
+    min_size_cell: int,
+    cell_model_path: str | None,
+    use_nuclei_for_cells: bool,
+    nuc_channel: int | None,
+    segment_nuclei: bool | False,
+    nuc_diameter: float,
+    nuc_flow_threshold: float,
+    nuc_prob_threshold: float,
+    min_size_nuc: int,
+    nuc_model_path: str | None,
+    batch_size: int,
+    profile_resources: bool,
+    profile_sample_sec: float,
+) -> dict[str, Any]:
+    """Run one Cellpose 3D segmentation pass for cells and optionally nuclei.
+
+    Args:
+        img_data: Multi-channel image in CZYX order.
+        scale_zyx: Physical voxel spacing `(z, y, x)`.
+        use_composite: Whether to use `composite_zyx` instead of one PM channel.
+        composite_zyx: Pre-built composite in ZYX order when `use_composite=True`.
+        pm_channel: PM channel index in `img_data`.
+        nuc_channel: Nuclei channel index in `img_data` when needed.
+        segment_nuclei: If `True`, run the nuclei model.
+        use_nuclei_for_cells: If `True`, pass nuclei as helper channel to `cyto3`.
+        xy_downsample: XY downsample factor before inference.
+        cell_diameter: Cell diameter for Cellpose.
+        nuc_diameter: Nucleus diameter for Cellpose.
+        cell_flow_threshold: Cellpose flow threshold for cell.
+        nuc_flow_threshold: Cellpose flow threshold for nucleus.
+        cell_prob_threshold: Cellpose probability threshold for cell.
+        nuc_prob_threshold: Cellpose probability threshold for nucleus
+        min_size_cell: Minimum accepted cell size.
+        min_size_nuc: Minimum accepted nucleus size.
+        batch_size: Cellpose batch size.
+        cell_model_path: Optional custom cell model path.
+        nuc_model_path: Optional custom nucleus model path.
+        profile_resources: If `True`, track peak RAM/GPU during model calls.
+        profile_sample_sec: Sampling interval for resource monitor.
+
+    Returns:
+        Dictionary with segmentation outputs and runtime stats:
+            - `cellmask_obj`
+            - `nuc_all`
+            - `nuc_obj`
+            - `elapsed_sec`
+            - `resource_stats`
+            - `anisotropy`
+            - `pm_vol_shape`
+            - `use_gpu`
+            - `need_nuc_input`
+    """
+    ensure_cellpose_v3_models_available()
+
+    use_gpu = torch.cuda.is_available()
+    use_nuc = bool(use_nuclei_for_cells) and bool(segment_nuclei)
+    need_nuc_input = bool(segment_nuclei) or use_nuc
+
+    if use_composite:
+        if composite_zyx is None:
+            raise ValueError("composite_zyx must be provided when use_composite=True")
+        pm_vol = prepare_volume_zyx(composite_zyx, xy_downsample)
+    else:
+        pm_vol = prepare_volume_zyx(img_data[int(pm_channel)], xy_downsample)
+
+    if need_nuc_input:
+        if nuc_channel is None:
+            raise ValueError("nuc_channel must be set when nuclei are required")
+        nuc_vol = prepare_volume_zyx(img_data[int(nuc_channel)], xy_downsample)
+    else:
+        nuc_vol = None
+
+    output_shape = img_data[int(pm_channel)].shape
+    anisotropy = float(scale_zyx[0]) / (float(scale_zyx[1]) * int(xy_downsample))
+
+    common = dict(
+        do_3D=True,
+        z_axis=0,
+        batch_size=int(batch_size),
+    )
+
+    t0 = time.perf_counter()
+    stop_event, monitor_thread, resource_stats = start_resource_monitor(
+        enabled=bool(profile_resources),
+        sample_sec=float(profile_sample_sec),
+        gpu_enabled=use_gpu,
+    )
+
+    nuc_raw = None
+    cell_raw = None
+    try:
+        if segment_nuclei:
+            if nuc_model_path:
+                nuc_model = models.CellposeModel(gpu=use_gpu, pretrained_model=str(nuc_model_path))
+                nuc_diam_arg = None
+            else:
+                nuc_model = models.CellposeModel(gpu=use_gpu, model_type="nuclei")
+                nuc_diam_arg = float(nuc_diameter)
+
+            nuc_raw = nuc_model.eval(
+                nuc_vol,
+                diameter=nuc_diam_arg,
+                channels=[0, 0],
+                min_size=int(min_size_nuc),
+                flow_threshold=float(nuc_flow_threshold),
+                cellprob_threshold=float(nuc_prob_threshold),
+                **common,
+            )[0]
+
+        if cell_model_path:
+            cell_model = models.CellposeModel(gpu=use_gpu, pretrained_model=str(cell_model_path))
+            cell_diam_arg = None
+        else:
+            cell_model = models.CellposeModel(gpu=use_gpu, model_type="cyto3")
+            cell_diam_arg = float(cell_diameter)
+
+        if use_nuc:
+            if nuc_vol is None:
+                raise ValueError("nuc_vol is required when use_nuclei_for_cells=True")
+            cell_input = np.stack([pm_vol, nuc_vol], axis=-1)
+            cell_raw = cell_model.eval(
+                cell_input,
+                diameter=cell_diam_arg,
+                channels=[1, 2],
+                channel_axis=3,
+                min_size=int(min_size_cell),
+                flow_threshold=float(cell_flow_threshold),
+                cellprob_threshold=float(cell_prob_threshold),
+                **common,
+            )[0]
+        else:
+            cell_raw = cell_model.eval(
+                pm_vol,
+                diameter=cell_diam_arg,
+                channels=[0, 0],
+                min_size=int(min_size_cell),
+                flow_threshold=float(cell_flow_threshold),
+                cellprob_threshold=float(cell_prob_threshold),
+                **common,
+            )[0]
+
+    finally:
+        stop_resource_monitor(
+            stop_event=stop_event,
+            thread=monitor_thread,
+            stats=resource_stats,
+            gpu_enabled=use_gpu,
+        )
+
+    elapsed_sec = time.perf_counter() - t0
+
+    cellmask_obj = restore_label_volume(cell_raw, output_shape)
+
+    if segment_nuclei and nuc_raw is not None:
+        nuc_all = restore_label_volume(nuc_raw, output_shape)
+        nuc_obj = assign_nuclei_to_cells(nuc_all, cellmask_obj)
+    else:
+        nuc_all = None
+        nuc_obj = None
+
+    return {
+        "cellmask_obj": cellmask_obj,
+        "nuc_all": nuc_all,
+        "nuc_obj": nuc_obj,
+        "elapsed_sec": float(elapsed_sec),
+        "resource_stats": resource_stats,
+        "anisotropy": float(anisotropy),
+        "pm_vol_shape": list(pm_vol.shape),
+        "use_gpu": bool(use_gpu),
+        "need_nuc_input": bool(need_nuc_input),
+        "effective_use_nuclei_for_cells": bool(use_nuc),
+    }
+
 
 def canonical_settings_keys(raw: Mapping[str, Any]) -> dict[str, Any]:
     """Allow config payloads to be either flat or nested under `settings`.
@@ -543,7 +747,7 @@ def canonical_settings_keys(raw: Mapping[str, Any]) -> dict[str, Any]:
     return dict(raw)
 
 
-def validate_and_normalize_settings(
+def validate_and_normalize_settings( ### TODO: add cell v nuc prob and flow thresholds
     settings: Mapping[str, Any],
     *,
     default_settings: Mapping[str, Any],
@@ -610,6 +814,74 @@ def validate_and_normalize_settings(
 
     return merged
 
+def validate_and_normalize_settings_UPDATED( ### TODO: add cell v nuc prob and flow thresholds
+    settings: Mapping[str, Any],
+    *,
+    default_settings: Mapping[str, Any],
+    required_keys: Sequence[str] = REQUIRED_CONFIG_KEYS,
+    source_label: str = "settings",
+) -> dict[str, Any]:
+    """Merge defaults with user settings, type-cast values, and validate constraints.
+
+    Args:
+        settings: Incoming settings from config or notebook inputs.
+        default_settings: Fallback values for missing fields.
+        required_keys: Keys that must exist after merge.
+        source_label: Label included in validation error messages.
+
+    Returns:
+        Normalized settings dictionary.
+
+    Raises:
+        ValueError: If settings are invalid.
+    """
+    merged = dict(default_settings)
+    merged.update(dict(settings))
+
+    if merged.get("CELL_SOURCE") not in ("composite", "single"):
+        raise ValueError(f"{source_label}: CELL_SOURCE must be 'composite' or 'single'.")
+
+    merged["SEGMENT_CELLS"] = bool(merged["SEGMENT_CELLS"])
+    merged["SEGMENT_NUCLEI"] = bool(merged["SEGMENT_NUCLEI"])
+    merged["USE_NUCLEI_FOR_CELLS"] = bool(merged["USE_NUCLEI_FOR_CELLS"])
+    merged["USE_GPU"] = bool(merged.get("USE_GPU", True))
+
+    merged["PM_CH"] = int(merged["PM_CH"])
+    merged["NUC_CH"] = int(merged["NUC_CH"])
+    merged["XY_DOWNSAMPLE"] = int(merged.get("XY_DOWNSAMPLE", 1))
+    merged["CELL_DIAMETER"] = int(merged.get("CELL_DIAMETER", 0))
+    merged["NUC_DIAMETER"] = int(merged.get("NUC_DIAMETER", 0))
+    merged["MIN_SIZE_CELL"] = int(merged.get("MIN_SIZE_CELL", 0))
+    merged["MIN_SIZE_NUC"] = int(merged.get("MIN_SIZE_NUC", 0))
+    merged["BATCH_SIZE"] = int(merged.get("BATCH_SIZE", 4))
+
+    merged["CELL_FLOW_THRESHOLD"] = float(merged.get("CELL_FLOW_THRESHOLD", 0.2))
+    merged["NUC_FLOW_THRESHOLD"] = float(merged.get("NUC_FLOW_THRESHOLD", 0.2))
+    merged["CELL_PROB_THRESHOLD"] = float(merged.get("CELL_PROB_THRESHOLD", -3))
+    merged["NUC_PROB_THRESHOLD"] = float(merged.get("NUC_PROB_THRESHOLD", -3))
+
+    upsert_keys = merged.get("PROFILE_UPSERT_KEYS", ["dataset_id"])
+    if isinstance(upsert_keys, str):
+        upsert_keys = [upsert_keys]
+    if not isinstance(upsert_keys, (list, tuple)) or len(upsert_keys) == 0:
+        upsert_keys = ["dataset_id"]
+    merged["PROFILE_UPSERT_KEYS"] = [str(v) for v in upsert_keys]
+
+    if merged["XY_DOWNSAMPLE"] < 1:
+        raise ValueError(f"{source_label}: XY_DOWNSAMPLE must be >= 1.")
+
+    if merged["CELL_SOURCE"] == "composite":
+        weights = merged.get("COMPOSITE_WEIGHTS")
+        if not isinstance(weights, Mapping) or not any(float(w) > 0 for w in weights.values()):
+            raise ValueError(
+                f"{source_label}: COMPOSITE_WEIGHTS must include at least one weight > 0."
+            )
+
+    missing = [key for key in required_keys if key not in merged]
+    if missing:
+        raise ValueError(f"{source_label}: missing required keys: {missing}")
+
+    return merged
 
 def write_dataset_config(
     dataset_folder: Path,
