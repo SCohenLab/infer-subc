@@ -1,0 +1,324 @@
+---
+title: "Data parsing for pairwise comparisons"
+output: html_notebook
+---
+
+# Goals
+This notebook is to sort and preprocess the raw MSI summary data for pairwise comparisons of:
+  - First-pass metrics
+  
+# NOTE: on 01/10/25, I added a set of dataframes to collect neurons conditioned versus unconditioned (controls and with treats); this is in preparation for Cell Reports revisions
+
+# Import packages
+```{r}
+library(tibble)
+library(tidyverse)
+```
+
+# Load data & add metadata columns
+```{r}
+setwd("D:/Paper 1 - Neuron vs astrocyte multispectral/Data")
+
+
+neuron_raw <- read.csv("RAW summary data - UPDATE20240712/20240712_10per_neuron_summarystats_combined.csv")
+n_treatments <- ifelse(grepl(paste(c("washout"), collapse='|'), neuron_raw$image_name), "Washout", 
+                ifelse(grepl(paste(c("TG", "Thaps"), collapse='|'), neuron_raw$image_name), "Thapsigargin", 
+                ifelse(grepl(paste(c("untreated", "control"), collapse='|'), neuron_raw$image_name), "Untreated", "Arsenite")))
+n_media <- ifelse(grepl("unconditioned", neuron_raw$image_name), "Unconditioned", "Conditioned")
+neuron_data <- neuron_raw %>% 
+  add_column(treatment = n_treatments, .after="image_name") %>% 
+  add_column(media_condition = n_media, .after="image_name") %>%
+  mutate(cell_type = "Neuron", .after = "image_name")
+
+
+astro_raw <- read.csv("RAW summary data - UPDATE20240712/20240712_10per_astro_summarystats_combined.csv")
+a_treatments <- ifelse(grepl(paste("arsenite", collapse='|'), astro_raw$image_name), "Arsenite",
+                       ifelse(grepl(paste("tharps", collapse='|'), astro_raw$image_name), "Thapsigargin", "Untreated"))
+astro_data <- astro_raw %>%
+  mutate(treatment = a_treatments, .after="image_name") %>%
+  mutate(cell_type = "Astrocyte", .after = "image_name") %>%
+  mutate(media_condition = "Astrocyte", .after = "image_name")
+
+
+combined_data <- bind_rows(neuron_data, astro_data)
+combined_data
+```
+
+# Sorting data into each comparison needed
+```{r}
+# all conditions (including unconditioned and ars washout neurons)
+all_conditions_all <- combined_data
+
+# only neuron and astro + 3 treatments (no washout, no unconditioned)
+NvA_2treats_all <- subset(all_conditions_all, media_condition %in% c("Conditioned", "Astrocyte") & treatment %in% c("Untreated", "Arsenite", "Thapsigargin"))
+
+# untreated neurons vs astrocytes (no washout, no unconditioned)
+NvA_untr_all <- subset(all_conditions_all, media_condition %in% c("Conditioned", "Astrocyte") & treatment %in% c("Untreated"))
+
+# neuron (untreated vs arsenite)
+N_arsVctrl_all <- subset(all_conditions_all, media_condition %in% c("Conditioned") & treatment %in% c("Untreated", "Arsenite"))
+
+# neuron (untreated vs thapsigargin)
+N_thapsVctrl_all <- subset(all_conditions_all, media_condition %in% c("Conditioned") & treatment %in% c("Untreated", "Thapsigargin"))
+
+
+# astrocyte (untreated vs arsenite)
+A_arsVctrl_all <- subset(all_conditions_all, media_condition %in% c("Astrocyte") & treatment %in% c("Untreated", "Arsenite"))
+
+# astrocyte (untreated vs thapsigargin)
+A_thapsVctrl_all <- subset(all_conditions_all, media_condition %in% c("Astrocyte") & treatment %in% c("Untreated", "Thapsigargin"))
+
+# only neurons (unconditioned versus conditioned media)
+N_uncVcon_ctrls_all <- subset(all_conditions_all, media_condition %in% c("Conditioned", "Unconditioned") & treatment %in% c("Untreated"))
+
+# only neurons (unconditioned versus conditioned media) + 3 treatments (no washout)
+N_uncVCon_treats_all <- subset(all_data, media_condition %in% c("Conditioned", "Unconditioned") & treatment %in% c("Untreated", "Arsenite", "Thapsigargin"))
+
+
+NvA_2treats_all
+NvA_untr_all
+N_arsVctrl_all
+N_thapsVctrl_all
+A_arsVctrl_all
+A_thapsVctrl_all
+N_uncVcon_ctrls_all
+N_uncVCon_treats_all
+```
+
+# Limiting comparison groups to first-pass metrics only 
+```{r}
+all_conditions_fp <- all_conditions_all %>% dplyr::select(dataset, image_name, cell_type, treatment,
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_count$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_total_volume$"),
+                                                matches("^(LD|golgi|lyso|mito|perox)_median_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_fraction_volume$"),
+                                                nuc_fraction_volume = nuc_area_fraction,
+                                                matches("^(LD|golgi|lyso|mito|perox)_std_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_SA_to_volume_ratio$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_equivalent_diameter$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_extent$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_euler_number$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_solidity$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_axis_major_length$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_count$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_total_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_median_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_std_volume$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_mode$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_stdev"),
+                                                matches("^[A-z]{2,11}_XY_bin_CV_median"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_mode"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_stdev"))
+NvA_2treats_fp <- NvA_2treats_all %>% dplyr::select(dataset, image_name, cell_type, treatment,                                               
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_count$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_total_volume$"),
+                                                matches("^(LD|golgi|lyso|mito|perox)_median_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_fraction_volume$"),
+                                                nuc_fraction_volume = nuc_area_fraction,
+                                                matches("^(LD|golgi|lyso|mito|perox)_std_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_SA_to_volume_ratio$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_equivalent_diameter$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_extent$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_euler_number$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_solidity$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_axis_major_length$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_count$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_total_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_median_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_std_volume$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_mode$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_stdev"),
+                                                matches("^[A-z]{2,11}_XY_bin_CV_median"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_mode"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_stdev"))
+NvA_untr_fp <- NvA_untr_all %>% dplyr::select(dataset, image_name, cell_type, treatment,
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_count$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_total_volume$"),
+                                                matches("^(LD|golgi|lyso|mito|perox)_median_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_fraction_volume$"),
+                                                nuc_fraction_volume = nuc_area_fraction,
+                                                matches("^(LD|golgi|lyso|mito|perox)_std_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_SA_to_volume_ratio$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_equivalent_diameter$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_extent$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_euler_number$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_solidity$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_axis_major_length$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_count$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_total_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_median_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_std_volume$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_mode$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_stdev"),
+                                                matches("^[A-z]{2,11}_XY_bin_CV_median"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_mode"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_stdev"))
+N_arsVctrl_fp <- N_arsVctrl_all %>% dplyr::select(dataset, image_name, cell_type, treatment,
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_count$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_total_volume$"),
+                                                matches("^(LD|golgi|lyso|mito|perox)_median_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_fraction_volume$"),
+                                                nuc_fraction_volume = nuc_area_fraction,
+                                                matches("^(LD|golgi|lyso|mito|perox)_std_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_SA_to_volume_ratio$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_equivalent_diameter$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_extent$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_euler_number$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_solidity$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_axis_major_length$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_count$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_total_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_median_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_std_volume$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_mode$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_stdev"),
+                                                matches("^[A-z]{2,11}_XY_bin_CV_median"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_mode"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_stdev"))
+N_thapsVctrl_fp <- N_thapsVctrl_all %>% dplyr::select(dataset, image_name, cell_type, treatment,
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_count$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_total_volume$"),
+                                                matches("^(LD|golgi|lyso|mito|perox)_median_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_fraction_volume$"),
+                                                nuc_fraction_volume = nuc_area_fraction,
+                                                matches("^(LD|golgi|lyso|mito|perox)_std_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_SA_to_volume_ratio$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_equivalent_diameter$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_extent$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_euler_number$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_solidity$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_axis_major_length$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_count$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_total_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_median_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_std_volume$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_mode$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_stdev"),
+                                                matches("^[A-z]{2,11}_XY_bin_CV_median"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_mode"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_stdev"))
+A_arsVctrl_fp <- A_arsVctrl_all %>% dplyr::select(dataset, image_name, cell_type, treatment,
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_count$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_total_volume$"),
+                                                matches("^(LD|golgi|lyso|mito|perox)_median_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_fraction_volume$"),
+                                                nuc_fraction_volume = nuc_area_fraction,
+                                                matches("^(LD|golgi|lyso|mito|perox)_std_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_SA_to_volume_ratio$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_equivalent_diameter$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_extent$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_euler_number$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_solidity$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_axis_major_length$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_count$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_total_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_median_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_std_volume$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_mode$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_stdev"),
+                                                matches("^[A-z]{2,11}_XY_bin_CV_median"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_mode"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_stdev"))
+A_thapsVctrl_fp <- A_thapsVctrl_all %>% dplyr::select(dataset, image_name, cell_type, treatment,
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_count$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_total_volume$"),
+                                                matches("^(LD|golgi|lyso|mito|perox)_median_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_fraction_volume$"),
+                                                nuc_fraction_volume = nuc_area_fraction,
+                                                matches("^(LD|golgi|lyso|mito|perox)_std_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_SA_to_volume_ratio$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_equivalent_diameter$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_extent$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_euler_number$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_solidity$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_axis_major_length$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_count$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_total_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_median_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_std_volume$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_mode$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_stdev"),
+                                                matches("^[A-z]{2,11}_XY_bin_CV_median"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_mode"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_stdev"))
+N_uncVcon_ctrls_fp <- N_uncVcon_ctrls_all %>% dplyr::select(dataset, image_name, cell_type, media_condition, treatment,
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_count$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_total_volume$"),
+                                                matches("^(LD|golgi|lyso|mito|perox)_median_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_fraction_volume$"),
+                                                nuc_fraction_volume = nuc_area_fraction,
+                                                matches("^(LD|golgi|lyso|mito|perox)_std_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_SA_to_volume_ratio$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_equivalent_diameter$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_extent$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_euler_number$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_solidity$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_axis_major_length$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_count$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_total_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_median_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_std_volume$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_mode$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_stdev"),
+                                                matches("^[A-z]{2,11}_XY_bin_CV_median"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_mode"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_stdev"))
+N_uncVCon_treats_fp <- N_uncVCon_treats_all %>% dplyr::select(dataset, image_name, cell_type, media_condition, treatment,
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_count$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_total_volume$"),
+                                                matches("^(LD|golgi|lyso|mito|perox)_median_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_fraction_volume$"),
+                                                nuc_fraction_volume = nuc_area_fraction,
+                                                matches("^(LD|golgi|lyso|mito|perox)_std_volume$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_SA_to_volume_ratio$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_equivalent_diameter$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_extent$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_euler_number$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_solidity$"),
+                                                matches("^(ER|LD|golgi|lyso|mito|perox)_median_axis_major_length$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_count$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_total_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_median_volume$"),
+                                                matches("^[A-z]{2,5}X[A-z]{2,5}_std_volume$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_mode$"),
+                                                matches("^[A-z]{2,11}_XY_bins_hist_stdev"),
+                                                matches("^[A-z]{2,11}_XY_bin_CV_median"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_mode"),
+                                                matches("^[A-z]{2,11}_Z_slices_hist_stdev"))
+
+
+all_conditions_fp
+NvA_2treats_fp
+N_arsVctrl_fp
+N_thapsVctrl_fp
+A_arsVctrl_fp
+A_thapsVctrl_fp
+N_uncVcon_ctrls_fp
+N_uncVCon_treats_fp
+```
+
+# Export dataframes as csv
+```{r}
+# each comparison with all metrics
+# write.csv(all_conditions_all, "20240722_all-conditions_all-metrics.csv")
+# write.csv(NvA_2treats_all,    "20240722_NvA-2treat_all-metrics.csv")
+# write.csv(NvA_untr_all,       "20240722_NvA-untr_all-metrics.csv")
+# write.csv(N_arsVctrl_all,     "20240722_N-arsvctrl_all-metrics.csv")
+# write.csv(N_thapsVctrl_all,   "20240722_N-thapsVctrl_all-metrics.csv")
+# write.csv(A_arsVctrl_all,     "20240722_A-arsVctrl_all-metrics.csv")
+# write.csv(A_thapsVctrl_all,   "20240722_A-thapsVctrl_all-metrics.csv")
+write.csv(N_uncVcon_ctrls_all,   "20250110_N_uncVcon_ctrls_all-metrics.csv")
+write.csv(N_uncVCon_treats_all,   "20250110_N_uncVCon_treats_all-metrics.csv")
+
+# each comparison with first-pass metrics
+# write.csv(all_conditions_fp, "20240722_all-conditions_fp-metrics.csv")
+# write.csv(NvA_2treats_fp,    "20240722_NvA-2treat_fp-metrics.csv")
+# write.csv(NvA_untr_fp,       "20240722_NvA-untr_fp-metrics.csv")
+# write.csv(N_arsVctrl_fp,     "20240722_N-arsvctrl_fp-metrics.csv")
+# write.csv(N_thapsVctrl_fp,   "20240722_N-thapsVctrl_fp-metrics.csv")
+# write.csv(A_arsVctrl_fp,     "20240722_A-arsVctrl_fp-metrics.csv")
+# write.csv(A_thapsVctrl_fp,   "20240722_A-thapsVctrl_fp-metrics.csv")
+write.csv(N_uncVcon_ctrls_fp,   "20250110_N_uncVcon_ctrls_fp-metrics.csv")
+write.csv(N_uncVCon_treats_fp,   "20250110_N_uncVCon_treats_fp-metrics.csv")
+```
+
