@@ -69,7 +69,9 @@ def get_morphology_metrics(segmentation_img: np.ndarray,
     seg_name: str
         a name or nickname (usually the segmentation file suffix) of the object being measured; this will be used for record keeping in the output table
     intensity_img:
-        a single-channel np.ndarray contain gray scale values from the "raw" image the segmentation is based on; this image should be the same shape as the segmentation file
+        a single or multi-channel np.ndarray of the raw image used to produce the segmentation; this image should be the same shape as the segmentation 
+        file if it is a single channel image, or the same shape as the segmentation file with additional channels in the channel dimension if it is a multi-channel image;
+        The intensity image is used to measure the intensity of each channel within the segmented objects; if no intensity analysis is to be included, specify None here.
     intensity_ch_names: List[str]
         a list of names for each channel in the intensity image; used to rename intensity measurement columns
     channel_axis:
@@ -248,8 +250,8 @@ def get_org_morphology(source_file_path: str,
         raise ValueError("list_obj_names cannot be empty")
     if len(list_obj_names) != len(list_obj_segs):
         raise ValueError(f"Mismatch: {len(list_obj_names)} items in list_obj_names but {len(list_obj_segs)} items in list_obj_segs")
-    if list_intensity_img and len(list_obj_names) != len(list_intensity_img):
-        raise ValueError(f"Mismatch: {len(list_obj_names)} items in list_obj_names but {len(list_intensity_img)} items in list_intensity_img")
+    # if list_intensity_img and len(list_obj_names) != len(list_intensity_img):
+    #     raise ValueError(f"Mismatch: {len(list_obj_names)} items in list_obj_names but {len(list_intensity_img)} items in list_intensity_img")
     if list_region_names and list_region_segs and len(list_region_names) != len(list_region_segs):
         raise ValueError(f"Mismatch: {len(list_region_names)} items in list_region_names but {len(list_region_segs)} items in list_region_segs")
     

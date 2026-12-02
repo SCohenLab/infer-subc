@@ -68,8 +68,8 @@ def get_regions_morphology(source_file_path: str,
         raise ValueError("The length of list_region_names must match the length of list_region_segs.")
     if list_intensity_img is not None and list_channel_names is None:
         raise ValueError("You must provide both list_intensity_img and list_channel_names arguments to quantify intensity metrics.")
-    if list_intensity_img is not None and list_channel_names is not None and len(list_intensity_img) != len(list_channel_names):
-        raise ValueError("The length of list_intensity_img must match the length of list_channel_names.")
+    # if list_intensity_img is not None and list_channel_names is not None and len(list_intensity_img) != len(list_channel_names):
+    #     raise ValueError("The length of list_intensity_img must match the length of list_channel_names.")
 
     if isinstance(source_file_path, str): source_file_path = Path(source_file_path)
     print(f"Quantifying region morphology from {source_file_path.name}")

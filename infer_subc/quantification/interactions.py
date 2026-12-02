@@ -79,8 +79,9 @@ def create_overlap(inter_name:str,
 
 
 def find_inter_labels(overlap_img: np.ndarray,
-                       interaction_name: str,
-                       org_dict: dict[str, np.ndarray]) -> pd.DataFrame:
+                      org_dict: dict[str, np.ndarray],
+                      interaction_name: str,
+                      name_splitter: str="X") -> pd.DataFrame:
     '''
     Identify which organelle IDs are involved in each unique interaction site; 
     the organelle ID numbers are joined by underscores and returned in a table of 
@@ -109,7 +110,7 @@ def find_inter_labels(overlap_img: np.ndarray,
     props = regionprops_table(overlap_img, properties=['label', 'slice'])
 
     # create a list of the organelle ID numbers involved in each interaction site
-    involved = interaction_name.split("X")
+    involved = interaction_name.split(name_splitter)
     indexes = {'ID': [], 'label': []}
 
     for index, l in enumerate(props["label"]):
@@ -255,7 +256,7 @@ def create_interaction_sites(interaction_orgs: List[str],
         org_dict = make_dict(org_name_list, org_seg_list)
 
         # create the overlap image
-        overlap_img = create_overlap(interaction_name, org_dict)
+        overlap_img = create_overlap(interaction_name, org_dict, name_splitter)
 
         # apply mask to overlap image if provided
         if mask_name is None and mask is not None:
@@ -493,8 +494,8 @@ def get_interaction_metrics(source_file_path: str,
         raise ValueError("list_obj_names cannot be empty")
     if len(list_obj_names) != len(list_obj_segs):
         raise ValueError(f"Mismatch: {len(list_obj_names)} items in list_obj_names but {len(list_obj_segs)} items in list_obj_segs")
-    if list_intensity_img and len(list_obj_names) != len(list_intensity_img):
-        raise ValueError(f"Mismatch: {len(list_obj_names)} items in list_obj_names but {len(list_intensity_img)} items in list_intensity_img")
+    # if list_intensity_img and len(list_obj_names) != len(list_intensity_img):
+    #     raise ValueError(f"Mismatch: {len(list_obj_names)} items in list_obj_names but {len(list_intensity_img)} items in list_intensity_img")
     if list_region_names and list_region_segs and len(list_region_names) != len(list_region_segs):
         raise ValueError(f"Mismatch: {len(list_region_names)} items in list_region_names but {len(list_region_segs)} items in list_region_segs")
     
@@ -545,7 +546,7 @@ def get_interaction_metrics(source_file_path: str,
     # loop through interaction site types and create interaction sites, measure morphology and distributions
     for overlap_ID in possib_int_types:
         # list organelles included in this interaction site only
-        orgs_included = overlap_ID.split("X")
+        orgs_included = overlap_ID.split(splitter)
 
         # create interaction site & metadata information
         inter_obj, lower_ord_sites, inter_tab = create_interaction_sites(orgs_included,
