@@ -16,7 +16,8 @@ def append_atomic_csv(csv_path, df):
     existing = read_csv(csv_path)
     merged = concat([existing, df], axis=0, ignore_index=True)
     merged = merged.drop_duplicates()  # final guard against repeat values
-    fd, tmp_path = tempfile.mkstemp(prefix='append_', suffix='.csv')
+    # Create temp file in same directory as target to ensure same filesystem for atomic replace
+    fd, tmp_path = tempfile.mkstemp(prefix='append_', suffix='.csv', dir=csv_path.parent)
     os.close(fd)
     merged.to_csv(tmp_path, index=False)
     os.replace(tmp_path, csv_path)
